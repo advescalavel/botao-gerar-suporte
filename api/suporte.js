@@ -77,7 +77,10 @@ export default function handler(req, res) {
   .msg-item .msg-mais:hover { text-decoration: underline; }
 
   .setor-row { margin-top: 10px; flex-shrink: 0; }
-  .setor-row .setor-label { display: block; font-size: 11.5px; color: var(--text-muted); margin-bottom: 5px; }
+  .setor-row .setor-label { display: flex; justify-content: space-between; align-items: baseline; font-size: 11.5px; color: var(--text-muted); margin-bottom: 5px; }
+  .setor-row .setor-limpar { display: none; font-size: 11px; font-weight: 600; color: var(--accent); cursor: pointer; }
+  .setor-row .setor-limpar:hover { text-decoration: underline; }
+  .setor-row .setor-ajuda { display: block; margin-top: 4px; font-size: 10.5px; color: var(--text-muted); }
   .setor-opcoes { display: flex; gap: 6px; }
   .setor-opcoes label { flex: 1; cursor: pointer; }
   .setor-opcoes input { position: absolute; opacity: 0; pointer-events: none; }
@@ -135,13 +138,17 @@ export default function handler(req, res) {
         </span>
       </div>
       <div id="messageList"></div>
-      <div class="setor-row" role="radiogroup" aria-label="Setor do pedido">
-        <span class="setor-label">Setor do pedido</span>
+      <div class="setor-row" role="radiogroup" aria-label="Setor do pedido (opcional)">
+        <span class="setor-label">
+          <span>Setor do pedido (opcional)</span>
+          <a id="limparSetor" class="setor-limpar" onclick="limparSetor()">Limpar</a>
+        </span>
         <div class="setor-opcoes">
           <label><input type="radio" name="setor" value="implementacao" data-nome="Implementação" onchange="atualizarContador()"><span>Implementação</span></label>
           <label><input type="radio" name="setor" value="suporte" data-nome="Suporte" onchange="atualizarContador()"><span>Suporte</span></label>
           <label><input type="radio" name="setor" value="produtos" data-nome="Produtos" onchange="atualizarContador()"><span>Produtos</span></label>
         </div>
+        <span class="setor-ajuda">Se não escolher, o setor é definido automaticamente pelo responsável pelo pedido.</span>
       </div>
       <label class="checkbox-row">
         <input type="checkbox" id="avisarCliente" checked>
@@ -245,10 +252,16 @@ export default function handler(req, res) {
     var n = mensagensDisponiveis.filter(function (m) { return m.selecionada; }).length;
     document.getElementById('countLabel').textContent = n + ' selecionada' + (n === 1 ? '' : 's');
     var btn = document.getElementById('confirmBtn');
-    var setor = setorSelecionado();
-    btn.disabled = n === 0 || !setor;
-    btn.textContent = n === 0 ? 'Selecione ao menos 1 mensagem'
-      : (!setor ? 'Selecione o setor' : 'Gerar pedido de suporte (' + n + ')');
+    btn.disabled = n === 0;
+    btn.textContent = n === 0 ? 'Selecione ao menos 1 mensagem' : ('Gerar pedido de suporte (' + n + ')');
+    // setor é opcional: "Limpar" só aparece quando há uma escolha manual
+    document.getElementById('limparSetor').style.display = setorSelecionado() ? 'inline' : 'none';
+  }
+
+  function limparSetor() {
+    var el = document.querySelector('input[name="setor"]:checked');
+    if (el) el.checked = false;
+    atualizarContador();
   }
 
   function renderLista(rolarParaTopo) {
@@ -405,8 +418,8 @@ export default function handler(req, res) {
       .filter(function (m) { return m.selecionada; })
       .map(function (m) { return { id: m.id, remetente: m.remetente, texto: m.texto, data: m.data }; });
 
-    var setor = setorSelecionado();
-    if (selecionadas.length === 0 || !setor) return;
+    var setor = setorSelecionado(); // null = sem escolha manual; o fluxo define o setor pelo responsável
+    if (selecionadas.length === 0) return;
 
     setSimpleState('loading', 'Enviando para a Sofia…', 'Transmitindo ' + selecionadas.length + ' mensagem(ns) selecionada(s).');
 
@@ -420,8 +433,8 @@ export default function handler(req, res) {
       origem: 'bitrix24_contact_center_botao',
       timestamp: new Date().toISOString(),
       avisar_cliente: avisarCliente,
-      setor: setor.valor,
-      setor_nome: setor.nome,
+      setor: setor ? setor.valor : null,
+      setor_nome: setor ? setor.nome : null,
       mensagens: selecionadas
     };
 
