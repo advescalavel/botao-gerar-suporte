@@ -56,13 +56,33 @@
   .selection-toolbar .links a { font-size: 11px; color: var(--accent); text-decoration: none; cursor: pointer; margin-left: 10px; font-weight: 600; }
   .selection-toolbar .links a:hover { text-decoration: underline; }
 
-  #messageList { flex: 1; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 4px; min-height: 0; }
+  .selection-toolbar { gap: 10px; align-items: flex-start; }
+  .selection-toolbar > div { flex: 1; min-width: 0; }
+  .selection-toolbar .links { white-space: nowrap; }
+  .selection-toolbar .refresh-status { display: block; font-size: 10.5px; color: var(--text-muted); margin-top: 1px; }
+  .selection-toolbar .links a.disabled { opacity: 0.5; pointer-events: none; }
+
+  #messageList { flex: 1; overflow-y: auto; overflow-x: hidden; border: 1px solid var(--border); border-radius: 8px; padding: 4px; min-height: 0; }
   .msg-item { display: flex; align-items: flex-start; gap: 8px; padding: 7px 8px; border-radius: 6px; cursor: pointer; }
   .msg-item:hover { background: #fafafa; }
   .msg-item input[type="checkbox"] { margin-top: 2px; accent-color: var(--accent); flex-shrink: 0; }
-  .msg-item .msg-text { font-size: 11.5px; line-height: 1.4; }
+  .msg-item .msg-text { font-size: 11.5px; line-height: 1.4; min-width: 0; flex: 1; }
   .msg-item .msg-remetente { font-weight: 600; color: var(--primary); }
-  .msg-item .msg-corpo { color: var(--text); }
+  /* pre-wrap preserva quebras de linha e espaçamento originais; anywhere quebra links/strings longas */
+  .msg-item .msg-corpo { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+  .msg-item .msg-corpo.aberta { display: block; overflow: visible; }
+  .msg-item .msg-mais { display: inline-block; margin-top: 2px; font-size: 10.5px; font-weight: 600; color: var(--accent); cursor: pointer; }
+  .msg-item .msg-mais:hover { text-decoration: underline; }
+
+  .setor-row { margin-top: 10px; flex-shrink: 0; }
+  .setor-row .setor-label { display: block; font-size: 11.5px; color: var(--text-muted); margin-bottom: 5px; }
+  .setor-opcoes { display: flex; gap: 6px; }
+  .setor-opcoes label { flex: 1; cursor: pointer; }
+  .setor-opcoes input { position: absolute; opacity: 0; pointer-events: none; }
+  .setor-opcoes span { display: block; text-align: center; padding: 7px 4px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--text); }
+  .setor-opcoes label:hover span { background: #fafafa; }
+  .setor-opcoes input:checked + span { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .setor-opcoes input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 1px; }
 
   .confirm-btn { margin-top: 12px; padding: 11px 14px; border: none; border-radius: 7px; background: var(--accent); color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; flex-shrink: 0; }
   .confirm-btn:hover { opacity: 0.92; }
@@ -102,16 +122,28 @@
 
     <div id="selectionView">
       <div class="selection-toolbar">
-        <span class="count" id="countLabel">0 selecionadas</span>
+        <div>
+          <span class="count" id="countLabel">0 selecionadas</span>
+          <span class="refresh-status" id="refreshStatus"></span>
+        </div>
         <span class="links">
+          <a id="refreshLink" onclick="atualizarMensagens()">Atualizar</a>
           <a onclick="selecionarTodas(true)">Todas</a>
           <a onclick="selecionarTodas(false)">Nenhuma</a>
         </span>
       </div>
       <div id="messageList"></div>
+      <div class="setor-row" role="radiogroup" aria-label="Setor do pedido">
+        <span class="setor-label">Setor do pedido</span>
+        <div class="setor-opcoes">
+          <label><input type="radio" name="setor" value="implementacao" data-nome="Implementação" onchange="atualizarContador()"><span>Implementação</span></label>
+          <label><input type="radio" name="setor" value="suporte" data-nome="Suporte" onchange="atualizarContador()"><span>Suporte</span></label>
+          <label><input type="radio" name="setor" value="produtos" data-nome="Produtos" onchange="atualizarContador()"><span>Produtos</span></label>
+        </div>
+      </div>
       <label class="checkbox-row">
         <input type="checkbox" id="avisarCliente" checked>
-        <span>Comunicar o cliente sobre abertura do pedido</span>
+        <span>Comunicar cliente sobre abertura do pedido</span>
       </label>
       <button class="confirm-btn" id="confirmBtn" onclick="confirmarGeracao()">Gerar pedido de suporte</button>
     </div>
@@ -171,29 +203,62 @@
 
   function iniciarNovoPedido() {
     document.getElementById('avisarCliente').checked = true;
+    var setor = document.querySelector('input[name="setor"]:checked');
+    if (setor) setor.checked = false;
+    document.getElementById('refreshStatus').textContent = '';
     carregarMensagens();
   }
 
+  // textarea só decodifica entidades (&quot; &amp; &nbsp; ...), não interpreta tags
+  var decodificador = document.createElement('textarea');
+  function decodificarEntidades(s) {
+    decodificador.innerHTML = s;
+    return decodificador.value;
+  }
+
+  // Converte o texto vindo do Bitrix (HTML escapado + BBCode) no texto como foi digitado:
+  // mantém acentos e quebras de linha, decodifica entidades, remove só marcação.
   function limparTexto(texto) {
-    return String(texto || '')
-      .replace(/\[USER=\d+[^\]]*\](.*?)\[\/USER\]/g, '$1')
-      .replace(/<[^>]+>/g, '')
-      .replace(/\s+/g, ' ')
+    var t = String(texto || '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/\[br\]/gi, '\n')
+      .replace(/\[USER=\d+[^\]]*\](.*?)\[\/USER\]/gi, '$1')
+      .replace(/\[URL=([^\]]+)\](.*?)\[\/URL\]/gi, function (_, url, rotulo) { return rotulo === url ? url : rotulo + ' (' + url + ')'; })
+      .replace(/\[\/?(?:B|I|U|S|URL|CODE|QUOTE|SIZE|COLOR)(?:=[^\]]*)?\]/gi, '')
+      .replace(/<[^>]+>/g, '');
+    return decodificarEntidades(t)
+      .replace(/[ \t\f\v ​]+/g, ' ')
+      .replace(/ ?\n ?/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
       .trim();
+  }
+
+  function setorSelecionado() {
+    var el = document.querySelector('input[name="setor"]:checked');
+    return el ? { valor: el.value, nome: el.getAttribute('data-nome') } : null;
   }
 
   function atualizarContador() {
     var n = mensagensDisponiveis.filter(function (m) { return m.selecionada; }).length;
     document.getElementById('countLabel').textContent = n + ' selecionada' + (n === 1 ? '' : 's');
     var btn = document.getElementById('confirmBtn');
-    btn.disabled = n === 0;
-    btn.textContent = n === 0 ? 'Selecione ao menos 1 mensagem' : ('Gerar pedido de suporte (' + n + ')');
+    var setor = setorSelecionado();
+    btn.disabled = n === 0 || !setor;
+    btn.textContent = n === 0 ? 'Selecione ao menos 1 mensagem'
+      : (!setor ? 'Selecione o setor' : 'Gerar pedido de suporte (' + n + ')');
   }
 
-  function renderLista() {
+  function renderLista(rolarParaTopo) {
     var container = document.getElementById('messageList');
+    var rolagemAnterior = container.scrollTop;
+    var verificarCorte = [];
     container.innerHTML = '';
-    mensagensDisponiveis.forEach(function (m, idx) {
+    // Exibe as mais recentes primeiro; o array continua em ordem cronológica
+    // (é essa ordem que segue no payload enviado ao n8n).
+    var ordemExibicao = mensagensDisponiveis.map(function (_, i) { return i; }).reverse();
+    ordemExibicao.forEach(function (idx) {
+      var m = mensagensDisponiveis[idx];
       var row = document.createElement('label');
       row.className = 'msg-item';
 
@@ -212,15 +277,32 @@
       remetenteEl.textContent = m.remetente;
       var corpoEl = document.createElement('div');
       corpoEl.className = 'msg-corpo';
-      corpoEl.textContent = m.texto.length > 160 ? (m.texto.slice(0, 160) + '…') : m.texto;
-      corpoEl.title = m.texto;
+      corpoEl.textContent = m.texto;
+
+      // "ver mais/ver menos" só aparece se o texto passar do limite de linhas (checado após inserir no DOM)
+      var maisEl = document.createElement('a');
+      maisEl.className = 'msg-mais';
+      maisEl.textContent = 'ver mais';
+      maisEl.style.display = 'none';
+      maisEl.onclick = function (e) {
+        e.preventDefault();
+        e.stopPropagation(); // não alterna o checkbox do <label>
+        var aberta = corpoEl.classList.toggle('aberta');
+        maisEl.textContent = aberta ? 'ver menos' : 'ver mais';
+      };
 
       textWrap.appendChild(remetenteEl);
       textWrap.appendChild(corpoEl);
+      textWrap.appendChild(maisEl);
       row.appendChild(checkbox);
       row.appendChild(textWrap);
       container.appendChild(row);
+      verificarCorte.push([corpoEl, maisEl]);
     });
+    verificarCorte.forEach(function (par) {
+      if (par[0].scrollHeight > par[0].clientHeight + 1) par[1].style.display = 'inline-block';
+    });
+    container.scrollTop = rolarParaTopo ? 0 : rolagemAnterior;
     atualizarContador();
   }
 
@@ -229,10 +311,11 @@
     renderLista();
   }
 
+  // callback(lista, houveErro): o segundo argumento distingue "falhou" de "não há mensagens"
   function buscarHistorico(callback) {
-    if (!contexto.chatId) { callback([]); return; }
+    if (!contexto.chatId) { callback([], true); return; }
     BX24.callMethod('imopenlines.session.history.get', { CHAT_ID: contexto.chatId }, function (result) {
-      if (result.error()) { callback([]); return; }
+      if (result.error()) { callback([], true); return; }
       var data = result.data();
       var msgs = data.message || {};
       var users = data.users || {};
@@ -242,7 +325,53 @@
         return { id: parseInt(id, 10), remetente: autor ? autor.name : ('usuário ' + m.senderid), texto: m.textlegacy || m.text, data: m.date };
       });
       lista.sort(function (a, b) { return a.id - b.id; });
-      callback(lista);
+      callback(lista, false);
+    });
+  }
+
+  function prepararMensagens(mensagens) {
+    return mensagens
+      .filter(function (m) { return m.remetente !== 'usuário 0'; })
+      .map(function (m) { return { id: m.id, remetente: m.remetente, texto: limparTexto(m.texto), data: m.data }; })
+      .filter(function (m) { return m.texto.length > 0; });
+  }
+
+  var atualizando = false;
+
+  // Recarrega o histórico sem fechar a janela: mantém a seleção das mensagens que já estavam na lista
+  // e traz as novas desmarcadas.
+  function atualizarMensagens() {
+    if (atualizando) return;
+    atualizando = true;
+    var link = document.getElementById('refreshLink');
+    var status = document.getElementById('refreshStatus');
+    link.classList.add('disabled');
+    link.textContent = 'Atualizando…';
+
+    buscarHistorico(function (mensagens, houveErro) {
+      atualizando = false;
+      link.classList.remove('disabled');
+      link.textContent = 'Atualizar';
+
+      if (houveErro) {
+        status.textContent = 'Não foi possível atualizar. Tente novamente.';
+        return; // mantém a lista atual intacta
+      }
+
+      var selecaoAnterior = {};
+      mensagensDisponiveis.forEach(function (m) { selecaoAnterior[m.id] = m.selecionada; });
+
+      var novas = 0;
+      mensagensDisponiveis = prepararMensagens(mensagens).map(function (m) {
+        var jaExistia = Object.prototype.hasOwnProperty.call(selecaoAnterior, m.id);
+        if (!jaExistia) novas++;
+        return Object.assign({ selecionada: jaExistia ? selecaoAnterior[m.id] : false }, m);
+      });
+
+      var hora = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      status.textContent = 'Atualizado às ' + hora + ' · ' +
+        (novas === 0 ? 'sem novas mensagens' : (novas + (novas === 1 ? ' nova mensagem' : ' novas mensagens')));
+      renderLista(novas > 0); // com mensagens novas, volta ao topo (mais recentes primeiro)
     });
   }
 
@@ -254,19 +383,18 @@
     setSimpleState('loading', 'Carregando conversa…', 'Buscando mensagens do atendimento.');
 
     buscarHistorico(function (mensagens) {
-      var limpas = mensagens
-        .filter(function (m) { return m.remetente !== 'usuário 0'; })
-        .map(function (m) { return { id: m.id, remetente: m.remetente, texto: limparTexto(m.texto), data: m.data }; })
-        .filter(function (m) { return m.texto.length > 0; });
+      var limpas = prepararMensagens(mensagens);
 
       if (limpas.length === 0) {
         setSimpleState('warn', 'Nenhuma mensagem encontrada', 'Este atendimento ainda não tem mensagens pra gerar um pedido.');
         return;
       }
 
-      mensagensDisponiveis = limpas.map(function (m) { return Object.assign({ selecionada: true }, m); });
+      // seleção é manual: nada vem marcado ao abrir
+      mensagensDisponiveis = limpas.map(function (m) { return Object.assign({ selecionada: false }, m); });
+      document.getElementById('refreshStatus').textContent = '';
       showView('selection');
-      renderLista();
+      renderLista(true);
     });
   }
 
@@ -275,7 +403,8 @@
       .filter(function (m) { return m.selecionada; })
       .map(function (m) { return { id: m.id, remetente: m.remetente, texto: m.texto, data: m.data }; });
 
-    if (selecionadas.length === 0) return;
+    var setor = setorSelecionado();
+    if (selecionadas.length === 0 || !setor) return;
 
     setSimpleState('loading', 'Enviando para a Sofia…', 'Transmitindo ' + selecionadas.length + ' mensagem(ns) selecionada(s).');
 
@@ -289,6 +418,8 @@
       origem: 'bitrix24_contact_center_botao',
       timestamp: new Date().toISOString(),
       avisar_cliente: avisarCliente,
+      setor: setor.valor,
+      setor_nome: setor.nome,
       mensagens: selecionadas
     };
 
